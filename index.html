@@ -1,5 +1,5 @@
 <!DOCTYPE html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Yashinfotech Attendance</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#14365c">
+<title>Yashinfotech Attendance</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#14365c"><link rel="apple-touch-icon" href="icon-192.png"><meta name="apple-mobile-web-app-capable" content="yes">
 <style>
 :root{--ink:#14365c;--bg:#eef3f8;--card:#fff;--g:#18794e;--r:#c0362c;--y:#a86400;--line:#d5dfea}
 *{box-sizing:border-box}body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:#16202c}
@@ -19,7 +19,7 @@ button{padding:10px 14px;border:0;border-radius:8px;background:var(--ink);color:
 .cal .P{background:var(--g);color:#fff}.cal .A{background:var(--r);color:#fff}.cal .H{background:var(--y);color:#fff}
 dialog{border:0;border-radius:12px;width:min(94vw,440px);max-height:90vh;padding:16px}
 </style></head><body>
-<header><h1>Yashinfotech me aapka swagat hai</h1><div id="clock"></div></header>
+<header><h1>Yashinfotech me aapka swagat hai</h1><div id="clock"></div><button id="inst" class="sec" hidden>App install karo</button></header>
 <main id="app">Loading…</main><dialog id="dlg"></dialog>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -27,7 +27,7 @@ dialog{border:0;border-radius:12px;width:min(94vw,440px);max-height:90vh;padding
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
 // ===== YAHAN APNA FIREBASE CONFIG DALO =====
-const cfg={apiKey:"PASTE",authDomain:"PASTE",projectId:"PASTE",appId:"PASTE"};
+const cfg={apiKey:"AIzaSyAfOvlInuzFg8GB9l_L_Kx5THTbXvZq9MU",authDomain:"ilove-1c120.firebaseapp.com",projectId:"ilove-1c120",storageBucket:"ilove-1c120.firebasestorage.app",messagingSenderId:"595864272413",appId:"1:595864272413:web:0d04618154e9528a17d0f4"};
 firebase.initializeApp(cfg);
 const auth=firebase.auth(),db=firebase.firestore();
 const maker=firebase.initializeApp(cfg,"maker").auth();
@@ -182,5 +182,8 @@ async function punch(type){let stream;
     await (type==='in'?ref.set({...d,status:'P'}):ref.update(d))
    }catch(x){dlg.close();alert('Nahi ho paya. Location on karo aur phone ka time sahi rakho. '+x.message)}}
  }catch(x){dlg.close();alert('Camera permission do: '+x.message)}}
+let ask;addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;$('#inst').hidden=false});
+$('#inst').onclick=()=>{ask.prompt();$('#inst').hidden=true};
+addEventListener('appinstalled',()=>$('#inst').hidden=true);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 </script></body></html>
