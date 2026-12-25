@@ -1,0 +1,186 @@
+<!DOCTYPE html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yashinfotech Attendance</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#14365c">
+<style>
+:root{--ink:#14365c;--bg:#eef3f8;--card:#fff;--g:#18794e;--r:#c0362c;--y:#a86400;--line:#d5dfea}
+*{box-sizing:border-box}body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:#16202c}
+header{background:var(--ink);color:#fff;padding:18px 16px}h1{font-size:20px;margin:0}#clock{font-size:30px;font-variant-numeric:tabular-nums}
+main{max-width:640px;margin:auto;padding:12px}
+input,select{width:100%;padding:11px;border:1px solid var(--line);border-radius:8px;font:inherit;margin:3px 0 9px;background:#fff}
+button{padding:10px 14px;border:0;border-radius:8px;background:var(--ink);color:#fff;font:inherit;cursor:pointer;margin:3px 3px 3px 0}
+.sec{background:#dce6f1;color:var(--ink)}.del{background:var(--r)}
+.s{background:var(--card);border-radius:10px;margin:8px 0;border-left:7px solid var(--r);overflow:hidden}
+.s.P{border-color:var(--g)}.s.H{border-color:var(--y)}
+.h{display:flex;gap:10px;align-items:center;padding:12px;cursor:pointer;width:100%;background:none;color:inherit;text-align:left;margin:0}
+.h b{flex:1}.P .tag{color:var(--g)}.A .tag{color:var(--r)}.H .tag{color:var(--y)}
+.av{width:42px;height:42px;border-radius:50%;object-fit:cover;background:var(--line)}
+.b{padding:0 12px 12px}.io{display:grid;grid-template-columns:1fr 1fr;gap:8px}.io img{width:100%;border-radius:8px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.cal button{margin:0;padding:9px 0;background:#e6ecf3;color:#16202c}
+.cal .P{background:var(--g);color:#fff}.cal .A{background:var(--r);color:#fff}.cal .H{background:var(--y);color:#fff}
+dialog{border:0;border-radius:12px;width:min(94vw,440px);max-height:90vh;padding:16px}
+</style></head><body>
+<header><h1>Yashinfotech me aapka swagat hai</h1><div id="clock"></div></header>
+<main id="app">Loading…</main><dialog id="dlg"></dialog>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+// ===== YAHAN APNA FIREBASE CONFIG DALO =====
+const cfg={apiKey:"PASTE",authDomain:"PASTE",projectId:"PASTE",appId:"PASTE"};
+firebase.initializeApp(cfg);
+const auth=firebase.auth(),db=firebase.firestore();
+const maker=firebase.initializeApp(cfg,"maker").auth();
+maker.setPersistence(firebase.auth.Auth.Persistence.NONE);
+const $=s=>document.querySelector(s),app=$('#app'),dlg=$('#dlg');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const pad=n=>String(n).padStart(2,'0');
+const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const DAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const NAME={P:'Present',A:'Absent',H:'Holiday'};
+let staff={},att={},unsubs={},open=null,cal=false,month=new Date(),me=null,note={},today=ymd(new Date());
+setInterval(()=>{const n=new Date();$('#clock').textContent=n.toLocaleTimeString('en-IN');
+ if(ymd(n)!==today)location.reload()},1000);
+const fail=e=>alert('Error: '+e.message);
+
+auth.onAuthStateChanged(async u=>{
+ Object.values(unsubs).forEach(f=>f());unsubs={};staff={};att={};me=null;note={};open=null;cal=false;if(dlg.open)dlg.close();
+ if(!u)return loginView();
+ try{
+  if(!(await db.doc('hosts/'+u.uid).get()).exists){
+   return await staffStart(u.uid)}
+ }catch(e){return fail(e)}
+ unsubs.list=db.collection('staff').onSnapshot(q=>{
+  staff={};q.forEach(d=>{staff[d.id]=d.data();
+   if(!unsubs[d.id])unsubs[d.id]=d.ref.collection('att').onSnapshot(a=>{att[d.id]={};a.forEach(x=>att[d.id][x.id]=x.data());render()},fail)});
+  render()},fail);
+});
+function loginView(){app.innerHTML=`<form onsubmit="login(event)"><h2>Login</h2>
+<input name="u" placeholder="Host email ya staff username" required><input name="p" type="password" placeholder="Password" required><button>Login</button></form>`}
+async function login(e){e.preventDefault();let {u,p}=e.target;let id=u.value.trim();
+ try{if(!id.includes('@')){const d=await db.doc('logins/'+id.toLowerCase()).get();if(!d.exists)throw Error('Username nahi mila');id=d.data().email}
+  await auth.signInWithEmailAndPassword(id,p.value)}catch(x){fail(x)}}
+
+// status: saved record, warna weekly off / absent
+function status(id,day){const r=att[id]?.[day],s=staff[id];
+ if(r?.status)return r.status;if(r?.in)return 'P';
+ if(day>today||day<s.joined)return '';
+ if(DAYS[new Date(day+'T12:00').getDay()]===s.weekOff)return 'H';
+ return 'A'}
+const mins=t=>{const [h,m]=t.split(':');return h*60+ +m};
+const dur=(a,b)=>(mins(b)-mins(a)+1440)%1440;
+const otMin=(s,r)=>r?.in&&r?.out?Math.max(0,dur(r.in,r.out)-dur(s.shiftIn,s.shiftOut)):0;
+const hm=m=>Math.floor(m/60)+'h '+m%60+'m';
+const monthDays=()=>Array.from({length:new Date(month.getFullYear(),month.getMonth()+1,0).getDate()},(_,i)=>ymd(new Date(month.getFullYear(),month.getMonth(),i+1)));
+
+const side=(t,time,ph,loc)=>`<div><b>${t}</b><br>${esc(time||'--:--')}<br>${ph?`<img src="${esc(ph)}" alt="${t} photo">`:'Photo nahi'}<br>${loc?`<a target="_blank" href="https://maps.google.com/?q=${+loc.lat},${+loc.lng}">Location dekho</a>`:'Location nahi'}</div>`;
+function calendar(id,ro){const d=monthDays(),c={P:0,A:0,H:0};d.forEach(x=>{const s=status(id,x);if(s)c[s]++});
+ return `<p><button class="sec" onclick="move(-1)">‹</button> ${month.toLocaleString('en-IN',{month:'long',year:'numeric'})} <button class="sec" onclick="move(1)">›</button></p>
+<p>Present ${c.P}, Absent ${c.A}, Holiday ${c.H}</p><div class="cal">${['Su','Mo','Tu','We','Th','Fr','Sa'].map(x=>`<small>${x}</small>`).join('')}
+${'<i></i>'.repeat(new Date(d[0]+'T12:00').getDay())}${d.map((x,i)=>`<button class="${status(id,x)}" ${ro?'':`onclick="editDay('${id}','${x}')"`}>${i+1}</button>`).join('')}</div>`}
+function render(){
+ if(me)return staffView();
+ app.innerHTML=`<button onclick="staffForm()">Staff add karo</button><button onclick="sendMsg()">Sabko aaj ka message</button><button class="sec" onclick="auth.signOut()">Logout</button>`+
+ (Object.entries(staff).sort((a,b)=>a[1].name.localeCompare(b[1].name)).map(([id,s])=>{
+  const st=status(id,today)||'A',r=att[id]?.[today]||{};
+  return `<div class="s ${st}"><button class="h" onclick="toggle('${id}')"><img class="av" alt="" src="${esc(s.photo||'')}"><b>${esc(s.name)}</b><span class="tag">${NAME[st]}</span></button>`+
+  (open===id?`<div class="b"><div class="io">${side('In',r.in,r.inPhoto,r.inLoc)}${side('Out',r.out,r.outPhoto,r.outLoc)}</div>
+<p>Phone: ${esc(s.phone)}<br>Address: ${esc(s.address)}<br>Salary: ₹${+s.salary}, OT rate: ₹${+s.otRate}/ghanta<br>Shift: ${esc(s.shiftIn)} se ${esc(s.shiftOut)}<br>Weekly off: ${esc(s.weekOff||'Nahi')}<br>Username: ${esc(s.username)}</p>
+${summary(id)}<button onclick="sendMsg('${id}')">Aaj ka message</button><button onclick="cal=!cal;render()">Calendar ${cal?'band karo':'kholo'}</button><button class="sec" onclick="staffForm('${id}')">Edit / password</button><button class="sec" onclick="excel('${id}')">Excel export</button><button class="del" onclick="removeStaff('${id}')">Remove</button>${cal?calendar(id):''}</div>`:'')+`</div>`
+ }).join('')||'<p>Abhi koi staff nahi. Upar se add karo.</p>')}
+function toggle(id){open=open===id?null:id;cal=false;month=new Date();render()}
+function move(n){month=new Date(month.getFullYear(),month.getMonth()+n,1);render()}
+
+function editDay(id,day){const r=att[id]?.[day]||{};
+ dlg.innerHTML=`<form onsubmit="saveDay(event,'${id}','${day}')"><h3>${esc(staff[id].name)}, ${day}</h3>
+<label>Status<select name="status">${Object.entries(NAME).map(([k,v])=>`<option value="${k}" ${(r.status||status(id,day))===k?'selected':''}>${v}</option>`).join('')}</select></label>
+<label>In time<input type="time" name="tin" value="${esc(r.in||'')}"></label><label>Out time<input type="time" name="tout" value="${esc(r.out||'')}"></label>
+<div class="io">${side('In',r.in,r.inPhoto,r.inLoc)}${side('Out',r.out,r.outPhoto,r.outLoc)}</div>
+<button>Save</button><button type="button" class="sec" onclick="dlg.close()">Cancel</button></form>`;dlg.showModal()}
+function saveDay(e,id,day){e.preventDefault();const f=e.target,p=f.status.value==='P';
+ db.doc(`staff/${id}/att/${day}`).set({status:f.status.value,in:p?f.tin.value:'',out:p?f.tout.value:'',editedByHost:true},{merge:true}).catch(fail);dlg.close()}
+
+function staffForm(id){const s=staff[id]||{shiftIn:'09:00',shiftOut:'18:00',joined:today};
+ const f=(n,l,t='text',x='required')=>`<label>${l}<input name="${n}" type="${t}" value="${esc(s[n])}" ${x}></label>`;
+ dlg.innerHTML=`<form onsubmit="saveStaff(event,'${id||''}')"><h3>${id?'Staff edit':'Naya staff'}</h3>
+<label>Photo<input type="file" name="pic" accept="image/*"></label>${f('name','Naam')}${f('phone','Phone','tel')}${f('address','Address')}${f('joined','Joining date','date')}
+${f('salary','Monthly salary','number','required min="0"')}${f('otRate','Overtime rate (₹ per ghanta)','number','required min="0"')}${f('shiftIn','Shift start','time')}${f('shiftOut','Shift end','time')}
+<label>Weekly holiday<select name="weekOff"><option value="">Nahi</option>${DAYS.map(d=>`<option ${s.weekOff===d?'selected':''}>${d}</option>`).join('')}</select></label>
+${f('username','Username (a-z, 0-9)','text','required pattern="[A-Za-z0-9_]{3,20}"')}
+<label>${id?'Naya password (khali = same)':'Password (kam se kam 6)'}<input name="pass" type="password" minlength="6" ${id?'':'required'}></label>
+<button>Save</button><button type="button" class="sec" onclick="dlg.close()">Cancel</button></form>`;dlg.showModal()}
+const shrink=file=>createImageBitmap(file).then(b=>{const c=document.createElement('canvas'),k=Math.min(1,320/Math.max(b.width,b.height));c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.7)});
+async function saveStaff(e,id){e.preventDefault();const f=e.target,btn=f.querySelector('button');btn.disabled=true;
+ try{
+  const old=staff[id],ref=id?db.doc('staff/'+id):db.collection('staff').doc(),d={};
+  for(const k of ['name','phone','address','joined','salary','otRate','shiftIn','shiftOut','weekOff','username'])d[k]=f.elements[k].value.trim();
+  d.username=d.username.toLowerCase();d.salary=+d.salary;d.otRate=+d.otRate;
+  if(f.pic.files[0])d.photo=await shrink(f.pic.files[0]);
+  const renamed=old&&old.username!==d.username;
+  if(renamed&&!f.pass.value)throw Error('Username badalne ke liye naya password bhi dalo');
+  const batch=db.batch();
+  if(f.pass.value){
+   if((!old||renamed)&&(await db.doc('logins/'+d.username).get()).exists)throw Error('Ye username pehle se hai');
+   const email=`${d.username}.${Date.now()}@yashinfotech.app`;
+   d.uid=(await maker.createUserWithEmailAndPassword(email,f.pass.value)).user.uid;await maker.signOut();
+   if(old){batch.delete(db.doc('users/'+old.uid));if(renamed)batch.delete(db.doc('logins/'+old.username))}
+   batch.set(db.doc('users/'+d.uid),{staffId:ref.id});batch.set(db.doc('logins/'+d.username),{email});
+  }
+  batch.set(ref,d,{merge:true});await batch.commit();dlg.close();
+ }catch(x){btn.disabled=false;fail(x)}}
+async function removeStaff(id){const s=staff[id];
+ if(!confirm(s.name+' ko remove karein? Saara attendance data delete hoga. Pehle Excel export kar lo.'))return;
+ try{unsubs[id]?.();delete unsubs[id];const ref=db.doc('staff/'+id),q=await ref.collection('att').get();
+  for(const x of [...q.docs,...(await ref.collection('msg').get()).docs])await x.ref.delete();
+  const b=db.batch();b.delete(ref);b.delete(db.doc('users/'+s.uid));b.delete(db.doc('logins/'+s.username));await b.commit()}catch(x){fail(x)}}
+function excel(id){const s=staff[id];
+ const info={Naam:s.name,Phone:s.phone,Address:s.address,Joining:s.joined,Salary:s.salary,'OT rate':s.otRate,Shift:s.shiftIn+'-'+s.shiftOut,'Weekly off':s.weekOff,Username:s.username};
+ const days=new Set(Object.keys(att[id]||{}));
+ for(let d=new Date(s.joined+'T12:00');ymd(d)<=today;d.setDate(d.getDate()+1))days.add(ymd(d));
+ const map=l=>l?`https://maps.google.com/?q=${l.lat},${l.lng}`:'';
+ const rows=[...days].sort().map(day=>{const r=att[id]?.[day]||{},ot=otMin(s,r);
+  return {Date:day,Status:NAME[status(id,day)]||'',In:r.in||'',Out:r.out||'',Overtime:hm(ot),Minus:hm(lessMin(s,r)),'OT amount':Math.round(ot/60*s.otRate*100)/100,'In location':map(r.inLoc),'Out location':map(r.outLoc)}});
+ const wb=XLSX.utils.book_new();
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet([info]),'Info');
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),'Attendance');
+ XLSX.writeFile(wb,s.username+'_data.xlsx')}
+const lessMin=(s,r)=>r?.in&&r?.out?Math.max(0,dur(s.shiftIn,s.shiftOut)-dur(r.in,r.out)):0;
+function summary(id){const s=staff[id];let o=0,l=0;monthDays().forEach(d=>{const r=att[id]?.[d];o+=otMin(s,r);l+=lessMin(s,r)});const n=o-l;
+ return `<p>${month.toLocaleString('en-IN',{month:'long'})}: Overtime ${hm(o)} (₹${Math.round(o/60*s.otRate)}), Minus ${hm(l)}<br><b style="color:var(${n<0?'--r':'--g'})">Balance: ${n<0?'-':'+'}${hm(Math.abs(n))}</b></p>`}
+async function sendMsg(id){const ref=db.doc(id?`staff/${id}/msg/${today}`:`notices/${today}`);
+ try{const old=(await ref.get()).data()?.text||'';const t=prompt('Aaj ka message (khali chhodo to hat jayega)',old);
+  if(t===null)return;await (t.trim()?ref.set({text:t.trim().slice(0,500)}):ref.delete())}catch(x){fail(x)}}
+async function staffStart(uid){const link=await db.doc('users/'+uid).get();
+ if(!link.exists){app.innerHTML='<p>Ye login band ho chuka hai. Host se baat karo.</p><button onclick="auth.signOut()">Logout</button>';return}
+ const id=link.data().staffId,ref=db.doc('staff/'+id);me=id;att[id]={};
+ unsubs.s=ref.onSnapshot(d=>{staff[id]=d.data();render()},fail);
+ unsubs.a=ref.collection('att').onSnapshot(q=>{att[id]={};q.forEach(x=>att[id][x.id]=x.data());render()},fail);
+ unsubs.n=db.doc('notices/'+today).onSnapshot(d=>{note.all=d.data()?.text;render()},fail);
+ unsubs.m=ref.collection('msg').doc(today).onSnapshot(d=>{note.me=d.data()?.text;render()},fail)}
+// raat ki shift: kal ka khula check-in 20 ghante tak
+function activeDay(){const y=new Date();y.setDate(y.getDate()-1);const k=ymd(y),r=att[me][k];
+ return !att[me][today]&&r?.in&&!r.out&&r.inAt&&Date.now()-r.inAt.toMillis()<72e6?k:today}
+function staffView(){const s=staff[me];if(!s)return;const day=activeDay(),r=att[me][day];
+ const btn=!r?`<button onclick="punch('in')">Check in</button>`:r.status!=='P'?`<p>Host ne aaj ${NAME[r.status]} mark kiya hai.</p>`:!r.out?`<button class="del" onclick="punch('out')">Check out</button>`:'<p>Aaj ki attendance poori ho gayi.</p>';
+ app.innerHTML=`<h2>Welcome to Yashinfotech, ${esc(s.name)}</h2>${[note.all,note.me].filter(Boolean).map(t=>`<div class="s H"><p style="padding:0 12px"><b>Aaj ka message:</b> ${esc(t)}</p></div>`).join('')}
+${btn}<div class="io">${side('In',r?.in,r?.inPhoto,r?.inLoc)}${side('Out',r?.out,r?.outPhoto,r?.outLoc)}</div>
+<p>Monthly salary: ₹${+s.salary}<br>Shift: ${esc(s.shiftIn)} se ${esc(s.shiftOut)}<br>Overtime rate: ₹${+s.otRate}/ghanta</p>${summary(me)}${calendar(me,true)}
+<p><button class="sec" onclick="auth.signOut()">Logout</button></p>`}
+async function punch(type){let stream;
+ dlg.innerHTML=`<h3>Live photo</h3><video autoplay playsinline muted style="width:100%"></video><button id="snap" disabled>Photo lo aur ${type==='in'?'check in':'check out'} karo</button><button class="sec" onclick="dlg.close()">Cancel</button>`;
+ dlg.onclose=()=>{stream?.getTracks().forEach(t=>t.stop());dlg.onclose=null};dlg.showModal();
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});if(!dlg.open)return stream.getTracks().forEach(t=>t.stop());
+  const v=dlg.querySelector('video'),b=$('#snap');v.srcObject=stream;v.onloadeddata=()=>b.disabled=false;
+  b.onclick=async()=>{b.disabled=true;b.textContent='Location le rahe hain…';
+   try{const c=document.createElement('canvas'),k=Math.min(1,320/v.videoWidth);c.width=v.videoWidth*k;c.height=v.videoHeight*k;c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+    const photo=c.toDataURL('image/jpeg',.6);
+    const p=await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(ok,no,{enableHighAccuracy:true,timeout:20000,maximumAge:0}));
+    if(!dlg.open)return;
+    const day=type==='in'?today:activeDay(),n=new Date(),time=pad(n.getHours())+':'+pad(n.getMinutes());
+    const d={[type]:time,[type+'At']:firebase.firestore.FieldValue.serverTimestamp(),[type+'Photo']:photo,[type+'Loc']:{lat:p.coords.latitude,lng:p.coords.longitude,acc:Math.round(p.coords.accuracy)}};
+    const ref=db.doc(`staff/${me}/att/${day}`);dlg.close();
+    await (type==='in'?ref.set({...d,status:'P'}):ref.update(d))
+   }catch(x){dlg.close();alert('Nahi ho paya. Location on karo aur phone ka time sahi rakho. '+x.message)}}
+ }catch(x){dlg.close();alert('Camera permission do: '+x.message)}}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
