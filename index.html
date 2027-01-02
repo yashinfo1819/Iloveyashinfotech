@@ -63,6 +63,11 @@ body[data-t=night] #orb{background:none;box-shadow:inset -11px -5px 0 #f5f0cf}
 const cfg={apiKey:"AIzaSyAfOvlInuzFg8GB9l_L_Kx5THTbXvZq9MU",authDomain:"ilove-1c120.firebaseapp.com",projectId:"ilove-1c120",storageBucket:"ilove-1c120.firebasestorage.app",messagingSenderId:"595864272413",appId:"1:595864272413:web:0d04618154e9528a17d0f4"};
 firebase.initializeApp(cfg);
 const auth=firebase.auth(),db=firebase.firestore();
+// offline: data phone me save hota hai, internet aane par apne aap sync
+db.enablePersistence({synchronizeTabs:true}).catch(e=>console.warn('Offline save band',e));
+let pending=false;
+function track(){pending=true;render();db.waitForPendingWrites().then(()=>{pending=false;render()}).catch(()=>{})}
+addEventListener('online',()=>render());addEventListener('offline',()=>render());
 const maker=firebase.initializeApp(cfg,"maker").auth();
 maker.setPersistence(firebase.auth.Auth.Persistence.NONE);
 const $=s=>document.querySelector(s),app=$('#app'),dlg=$('#dlg');
@@ -80,6 +85,7 @@ auth.onAuthStateChanged(async u=>{
  Object.values(unsubs).forEach(f=>f());unsubs={};staff={};att={};msg={};lv={};items={};tab='a';off=0;pay={};adv={};seen={};sal={};me=null;open=null;cal=false;if(dlg.open)dlg.close();
  if(!u)return loginView();
  try{
+  if(localStorage.getItem('sid_'+u.uid))return await staffStart(u.uid);
   if(!(await db.doc('hosts/'+u.uid).get()).exists){
    return await staffStart(u.uid)}
  }catch(e){return fail(e)}
@@ -120,7 +126,7 @@ const days=(id,o)=>{const S=+staff[id]?.startDay||1,t=new Date(),y=t.getFullYear
  for(let d=new Date(y,m,S,12);d<=end;d.setDate(d.getDate()+1))a.push(ymd(d));return a};
 const nice=k=>new Date(k+'T12:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
 const when=t=>t?new Date(t).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}):'';
-const load=(o,k,ref)=>ref.onSnapshot(q=>{o[k]={};q.forEach(x=>o[k][x.id]=x.data());render()},fail);
+const load=(o,k,ref)=>ref.onSnapshot(q=>{o[k]={};q.forEach(x=>o[k][x.id]=x.data({serverTimestamps:'estimate'}));render()},fail);
 function watch(id){const f=[[att,'att'],[msg,'msg'],[lv,'leave'],[pay,'pay'],[adv,'adv']].map(([o,c])=>load(o,id,db.collection(`staff/${id}/${c}`)));return()=>f.forEach(x=>x())}
 
 const side=(t,time,ph,loc)=>`<div><b>${t}</b><br>${esc(time||'--:--')}<br>${ph?`<button type="button" class="sec" aria-label="${t} photo dekho" data-src="${esc(ph)}" onclick="seePhoto(this)">📷</button>`:'Photo nahi'}<br>${loc?`<a target="_blank" href="https://maps.google.com/?q=${+loc.lat},${+loc.lng}">Location dekho</a>`:'Location nahi'}</div>`;
@@ -164,20 +170,21 @@ function saveDay(e,id,day){e.preventDefault();const f=e.target;
 function staffForm(id){const s={shiftIn:'09:00',shiftOut:'18:00',joined:today,startDay:1,...staff[id]};
  const f=(n,l,t='text',x='required')=>`<label>${l}<input name="${n}" type="${t}" value="${esc(s[n])}" ${x}></label>`;
  dlg.innerHTML=`<form onsubmit="saveStaff(event,'${id||''}')"><h3>${id?'Staff edit':'Naya staff'}</h3>
-<label>Photo<input type="file" name="pic" accept="image/*"></label>${f('name','Naam')}${f('phone','Phone','tel')}${f('address','Address')}${f('joined','Joining date','date')}
+${photoPick()}${f('name','Naam')}${f('phone','Phone','tel')}${f('address','Address')}${f('joined','Joining date','date')}
 ${f('startDay','Mahina kis tareekh se shuru (1-28)','number','required min="1" max="28"')}${f('shiftIn','Shift start','time')}${f('shiftOut','Shift end','time')}
 <label>Monthly salary ₹ (staff ko nahi dikhegi)<input name="salary" type="number" min="0" value="${esc(sal[id]??'')}"></label>
 <label>Weekly holiday<select name="weekOff"><option value="">Nahi</option>${DAYS.map(d=>`<option ${s.weekOff===d?'selected':''}>${d}</option>`).join('')}</select></label>
 ${f('username','Username (a-z, 0-9)','text','required pattern="[A-Za-z0-9_]{3,20}"')}
 <label>${id?'Naya password (khali = same)':'Password (kam se kam 6)'}<input name="pass" type="password" minlength="6" ${id?'':'required'}></label>
 <button>Save</button><button type="button" class="sec" onclick="dlg.close()">Cancel</button></form>`;dlg.showModal()}
+const photoPick=()=>`<label>📷 Camera se photo lo<input type="file" name="cam" accept="image/*" capture="environment" onchange="this.form.elements.pic.value=''"></label><label>🖼️ Gallery se chuno<input type="file" name="pic" accept="image/*" onchange="this.form.elements.cam.value=''"></label>`;
 const shrink=(file,max=320)=>createImageBitmap(file).then(b=>{const c=document.createElement('canvas'),k=Math.min(1,max/Math.max(b.width,b.height));c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.7)});
 async function saveStaff(e,id){e.preventDefault();const f=e.target,btn=f.querySelector('button');btn.disabled=true;
  try{
   const old=staff[id],ref=id?db.doc('staff/'+id):db.collection('staff').doc(),d={};
   for(const k of ['name','phone','address','joined','shiftIn','shiftOut','weekOff','username','startDay'])d[k]=f.elements[k].value.trim();
   d.username=d.username.toLowerCase();d.startDay=+d.startDay;
-  if(f.pic.files[0])d.photo=await shrink(f.pic.files[0]);
+  const img=f.cam.files[0]||f.pic.files[0];if(img)d.photo=await shrink(img);
   const renamed=old&&old.username!==d.username;
   if(renamed&&!f.pass.value)throw Error('Username badalne ke liye naya password bhi dalo');
   const batch=db.batch();
@@ -246,8 +253,8 @@ function askLeave(id,k){const m=$('#why').value.trim();if(!$('#tick').checked||!
  db.doc(`staff/${id}/leave/${k}`).set({msg:m,st:'req',at:Date.now()}).catch(fail);dlg.close()}
 
 function itemList(){return Object.entries(items.all||{}).sort((a,b)=>b[1].at-a[1].at).map(([k,x])=>`<div class="box ${x.done?'LY':'W'}">${me?'':`<b>${esc(x.name)}</b><br>`}${esc(x.text)}<br><small>Bheja: ${when(x.at)}</small><br><b>${x.done?'✓ Aa gaya, '+when(x.doneAt):'⏳ Pending'}</b><br>${x.photo?`<button class="sec" aria-label="Photo dekho" data-src="${esc(x.photo)}" onclick="seePhoto(this)">📷</button>`:''}${me?'':`<button onclick="itemDone('${k}',${!x.done})">${x.done?'Pending karo':'Aa gaya'}</button><button class="del" onclick="itemDel('${k}')">Delete</button>`}</div>`).join('')||'<p>Abhi koi item request nahi.</p>'}
-function itemForm(){dlg.innerHTML=`<form onsubmit="sendItem(event)"><h3>Item mangwao</h3><label>Detail<textarea name="text" rows="3" maxlength="500" placeholder="Jaise: HP mouse khatam hai, model number"></textarea></label><label>Photo<input type="file" name="pic" accept="image/*"></label><button>Bhejo</button><button type="button" class="sec" onclick="dlg.close()">Cancel</button></form>`;dlg.showModal()}
-async function sendItem(e){e.preventDefault();const f=e.target,text=f.elements.text.value.trim(),file=f.pic.files[0],btn=f.querySelector('button');
+function itemForm(){dlg.innerHTML=`<form onsubmit="sendItem(event)"><h3>Item mangwao</h3><label>Detail<textarea name="text" rows="3" maxlength="500" placeholder="Jaise: HP mouse khatam hai, model number"></textarea></label>${photoPick()}<button>Bhejo</button><button type="button" class="sec" onclick="dlg.close()">Cancel</button></form>`;dlg.showModal()}
+async function sendItem(e){e.preventDefault();const f=e.target,text=f.elements.text.value.trim(),file=f.cam.files[0]||f.pic.files[0],btn=f.querySelector('button');
  if(!text&&!file)return alert('Detail likho ya photo lagao');btn.disabled=true;
  try{const photo=file?await shrink(file,900):'';db.collection('items').add({sid:me,name:staff[me].name,text,photo,at:Date.now(),done:false}).catch(fail);dlg.close()}catch(x){btn.disabled=false;fail(x)}}
 function itemDone(k,done){db.doc('items/'+k).update({done,doneAt:done?Date.now():0}).catch(fail)}
@@ -267,9 +274,12 @@ function payForm(id){const opt=[0,-1,-2].map(o=>{const d=days(id,o),p=pay[id]?.[
 function givePay(e,id){e.preventDefault();const f=e.target.elements,d=days(id,+f.o.value);
  db.doc(`staff/${id}/pay/${d[0]}`).set({amount:+f.amt.value,from:d[0],to:d.at(-1),paidAt:Date.now(),agreed:false}).catch(fail);dlg.close()}
 function agree(k){db.doc(`staff/${me}/pay/${k}`).update({agreed:true,agreedAt:Date.now()}).catch(fail);dlg.close()}
-async function staffStart(uid){const link=await db.doc('users/'+uid).get();
- if(!link.exists){app.innerHTML='<p>Ye login band ho chuka hai. Host se baat karo.</p><button onclick="auth.signOut()">Logout</button>';return}
- const id=link.data().staffId;me=id;att[id]={};
+async function staffStart(uid){const key='sid_'+uid;let id=localStorage.getItem(key);
+ if(!id){const link=await db.doc('users/'+uid).get();
+  if(!link.exists){app.innerHTML='<p>Ye login band ho chuka hai. Host se baat karo.</p><button onclick="auth.signOut()">Logout</button>';return}
+  id=link.data().staffId;localStorage.setItem(key,id)}
+ else db.doc('users/'+uid).get({source:'server'}).then(d=>{if(!d.exists){localStorage.removeItem(key);location.reload()}}).catch(()=>{});
+ me=id;att[id]={};track();
  unsubs.s=db.doc('staff/'+id).onSnapshot(d=>{staff[id]=d.data();render()},fail);
  unsubs.w=watch(id);unsubs.i=load(items,'all',db.collection('items').where('sid','==',id));unsubs.n=load(msg,'all',db.collection('notices'))}
 // raat ki shift: kal ka khula check-in 20 ghante tak
@@ -277,28 +287,32 @@ function activeDay(){const y=new Date();y.setDate(y.getDate()-1);const k=ymd(y),
  const t=r?.in2?(!r.out2&&r.in2At):(!r?.out&&r?.inAt);
  return !att[me][today]&&r?.in&&t&&Date.now()-t.toMillis()<72e6?k:today}
 function staffView(){const s=staff[me];if(!s)return;const day=activeDay(),r=att[me][day];
- const head=`<h2>Welcome to Yashinfotech, ${esc(s.name)}</h2>${tabs('Attendance','Item order')}`;
+ const banner=!navigator.onLine?'<div class="box W">📴 Internet band hai. Attendance phone me save hogi. Internet aane par ye app ek baar kholo.</div>':pending?'<div class="box W">⏳ Data host ko bheja ja raha hai…</div>':'';
+ const head=`<h2>Welcome to Yashinfotech, ${esc(s.name)}</h2>${banner}${tabs('Attendance','Item order')}`;
  for(const [k,p] of Object.entries(pay[me]||{}))if(!p.agreed)pop(k+p.paidAt,`<h3>Salary aayi hai</h3><p>${rs(p.amount)}<br>${nice(p.from)} – ${nice(p.to)}</p><button onclick="agree('${k}')">Agree</button>`);
  if(tab==='i')return app.innerHTML=head+`<button onclick="itemForm()">Item mangwao</button>`+itemList();
  const go=(t,l,c='')=>`<button class="${c}" onclick="punch('${t}')">${l}</button>`;
  const btn=r?.status&&r.status!=='P'?`<p>Host ne aaj ${NAME[r.status]} mark kiya hai.</p>`:!r?.in?go('in','Check in'):!r.out?go('out','Check out','del'):!r.in2?go('in2','Emergency: dobara check in'):!r.out2?go('out2','Emergency check out','del'):'<p>Aaj ki attendance poori ho gayi (2 baar In/Out).</p>';
  app.innerHTML=head+`${msgList('all')}${msgList(me)}${btn}${sides(r)}
 <p>Shift: ${esc(s.shiftIn)} se ${esc(s.shiftOut)}</p>${summary(me,off)}${calendar(me)}<h3>Salary aur advance</h3><button onclick="advForm()">Advance mango</button>${payList(me)}${advList(me)}
-<p><button class="sec" onclick="auth.signOut()">Logout</button></p>`}
+<p><button class="sec" onclick="logout()">Logout</button></p>`}
+function logout(){if(!navigator.onLine||pending)return alert('Abhi logout mat karo. Internet on karke data host tak pahuchne do.');auth.signOut()}
 async function punch(type){let stream;
- dlg.innerHTML=`<h3>Live photo</h3><video autoplay playsinline muted style="width:100%"></video><button id="snap" disabled>Photo lo aur ${type.startsWith('in')?'check in':'check out'} karo</button><button class="sec" onclick="dlg.close()">Cancel</button>`;
+ dlg.innerHTML=`<h3>Live photo</h3><video autoplay playsinline muted style="width:100%;transform:scaleX(-1)"></video><button id="snap" disabled>Photo lo aur ${type.startsWith('in')?'check in':'check out'} karo</button><button class="sec" onclick="dlg.close()">Cancel</button>`;
  dlg.onclose=()=>{stream?.getTracks().forEach(t=>t.stop());dlg.onclose=null};dlg.showModal();
  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});if(!dlg.open)return stream.getTracks().forEach(t=>t.stop());
   const v=dlg.querySelector('video'),b=$('#snap');v.srcObject=stream;v.onloadeddata=()=>b.disabled=false;
-  b.onclick=async()=>{b.disabled=true;b.textContent='Location le rahe hain…';
+  b.onclick=async()=>{const n=new Date();b.disabled=true;b.textContent='Location le rahe hain…';
    try{const c=document.createElement('canvas'),k=Math.min(1,320/v.videoWidth);c.width=v.videoWidth*k;c.height=v.videoHeight*k;c.getContext('2d').drawImage(v,0,0,c.width,c.height);
     const photo=c.toDataURL('image/jpeg',.6);
-    const p=await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(ok,no,{enableHighAccuracy:true,timeout:20000,maximumAge:0}));
+    const p=await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(ok,no,{enableHighAccuracy:true,timeout:navigator.onLine?20000:90000,maximumAge:0}));
     if(!dlg.open)return;
-    const day=type==='in'?today:activeDay(),n=new Date(),time=pad(n.getHours())+':'+pad(n.getMinutes());
+    const day=type==='in'?ymd(n):activeDay(),time=pad(n.getHours())+':'+pad(n.getMinutes());
     const d={[type]:time,[type+'At']:firebase.firestore.FieldValue.serverTimestamp(),[type+'Photo']:photo,[type+'Loc']:{lat:p.coords.latitude,lng:p.coords.longitude,acc:Math.round(p.coords.accuracy)}};
     const ref=db.doc(`staff/${me}/att/${day}`);dlg.close();
-    await (type==='in'?ref.set({...d,status:'P'},{merge:true}):ref.update(d))
+    const w=type==='in'?ref.set({...d,status:'P'},{merge:true}):ref.update(d);track();
+    if(!navigator.onLine)alert('Attendance '+time+' baje phone me save ho gayi. Internet aane par app kholna.');
+    await w
    }catch(x){dlg.close();alert('Nahi ho paya. Location on karo aur phone ka time sahi rakho. '+x.message)}}
  }catch(x){dlg.close();alert('Camera permission do: '+x.message)}}
 function sky(){const n=new Date(),h=n.getHours()+n.getMinutes()/60;
