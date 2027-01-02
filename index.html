@@ -76,13 +76,13 @@ const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const DAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const NAME={P:'Present',A:'Absent',H:'Holiday'};
-let staff={},att={},unsubs={},open=null,cal=false,off=0,me=null,msg={},lv={},items={},tab='a',pay={},adv={},seen={},sal={},today=ymd(new Date());
+let staff={},att={},unsubs={},open=null,cal=false,off=0,me=null,msg={},lv={},items={},tab='a',pay={},adv={},seen={},sal={},showRs=false,today=ymd(new Date());
 setInterval(()=>{const n=new Date();$('#clock').textContent=n.toLocaleTimeString('en-IN');
  if(ymd(n)!==today)location.reload()},1000);
 const fail=e=>alert('Error: '+e.message);
 
 auth.onAuthStateChanged(async u=>{
- Object.values(unsubs).forEach(f=>f());unsubs={};staff={};att={};msg={};lv={};items={};tab='a';off=0;pay={};adv={};seen={};sal={};me=null;open=null;cal=false;if(dlg.open)dlg.close();
+ Object.values(unsubs).forEach(f=>f());unsubs={};staff={};att={};msg={};lv={};items={};tab='a';off=0;pay={};adv={};seen={};sal={};showRs=false;me=null;open=null;cal=false;if(dlg.open)dlg.close();
  if(!u)return loginView();
  try{
   if(localStorage.getItem('sid_'+u.uid))return await staffStart(u.uid);
@@ -172,7 +172,7 @@ function staffForm(id){const s={shiftIn:'09:00',shiftOut:'18:00',joined:today,st
  dlg.innerHTML=`<form onsubmit="saveStaff(event,'${id||''}')"><h3>${id?'Staff edit':'Naya staff'}</h3>
 ${photoPick()}${f('name','Naam')}${f('phone','Phone','tel')}${f('address','Address')}${f('joined','Joining date','date')}
 ${f('startDay','Mahina kis tareekh se shuru (1-28)','number','required min="1" max="28"')}${f('shiftIn','Shift start','time')}${f('shiftOut','Shift end','time')}
-<label>Monthly salary ₹ (staff ko nahi dikhegi)<input name="salary" type="number" min="0" value="${esc(sal[id]??'')}"></label>
+<label>Monthly salary ₹ (staff ko overtime / minus ke paise dikhenge)<input name="salary" type="number" min="0" value="${esc(sal[id]??'')}"></label>
 <label>Weekly holiday<select name="weekOff"><option value="">Nahi</option>${DAYS.map(d=>`<option ${s.weekOff===d?'selected':''}>${d}</option>`).join('')}</select></label>
 ${f('username','Username (a-z, 0-9)','text','required pattern="[A-Za-z0-9_]{3,20}"')}
 <label>${id?'Naya password (khali = same)':'Password (kam se kam 6)'}<input name="pass" type="password" minlength="6" ${id?'':'required'}></label>
@@ -216,11 +216,23 @@ function excel(id){const s=staff[id];
  XLSX.writeFile(wb,s.username+'_data.xlsx')}
 function summary(id,o){const d=days(id,o),c={P:0,A:0,H:0};let ot=0,less=0,L=0;
  d.forEach(k=>{const x=status(id,k),l=lv[id]?.[k]?.st==='ok'&&x!=='P';if(l)L++;if(x&&!(x==='A'&&l))c[x]++;ot+=otMin(id,k);less+=lessMin(id,k)});
- return `<div class="box"><b>${nice(d[0])} – ${nice(d.at(-1))}</b><br>Present: <b class="g">${c.P}</b><br>Absent: <b class="r">${c.A}</b><br>Holiday: <b>${c.H}</b><br>Leave: <b>${L}</b><br>Overtime: <b class="g">${hm(ot)}</b><br>Minus time: <b class="r">${hm(less)}</b><br>${net(id,ot-less)}</div>`}
+ return `<div class="box"><b>${nice(d[0])} – ${nice(d.at(-1))}</b><br>Present: <b class="g">${c.P}</b><br>Absent: <b class="r">${c.A}</b><br>Holiday: <b>${c.H}</b><br>Leave: <b>${L}</b><br>Overtime: <b class="g">${hm(ot)}</b><br>Minus time: <b class="r">${hm(less)}</b><br>${net(id,ot-less)}${me?money(id,d):''}</div>`}
 function net(id,m){const s=staff[id],t=`Total: <b class="${m<0?'r':'g'}">${hm(Math.abs(m))} ${m<0?'kam':'extra'}</b>`;
  if(me||!sal[id])return t;
  const rate=sal[id]/30/(dur(s.shiftIn,s.shiftOut)||480),amt=Math.round(Math.abs(m)*rate);
  return t+`<br>Salary: ${rs(sal[id])}<br><b class="${m<0?'r':'g'}">${rs(amt)} ${m<0?'katne hai':'extra dene hai'}</b><br>Time jodkar salary: <b>${rs(Math.round(+sal[id]+(m<0?-amt:amt)))}</b>`}
+
+// staff ko apne overtime / minus time ke paise (dikhao / chhupao)
+function money(id,d){
+ const btn=`<br><button type="button" class="sec" onclick="showRs=!showRs;render()">${showRs?'Paise chhupao':'Overtime ke paise dikhao'}</button>`;
+ if(!showRs)return btn;
+ if(!sal[id])return btn+'<p>Paise abhi nahi dikh rahe. Host se baat karo.</p>';
+ const rate=sal[id]/30/(dur(staff[id].shiftIn,staff[id].shiftOut)||480),val=m=>rs(Math.round(m*rate));
+ let ot=0,less=0,list='';
+ d.forEach(k=>{const c=calc(id,k);ot+=c.ot;less+=c.less;
+  if(c.ot||c.less)list=`<p><b>${nice(k)}</b>${c.ot?`<br><span class="g">Overtime ${hm(c.ot)} = ${val(c.ot)}</span>`:''}${c.less?`<br><span class="r">Minus ${hm(c.less)} = ${val(c.less)}</span>`:''}</p>`+list});
+ const m=ot-less;
+ return btn+`<p>Overtime ke paise: <b class="g">${val(ot)}</b><br>Minus time ke paise: <b class="r">${val(less)}</b><br>Total: <b class="${m<0?'r':'g'}">${val(Math.abs(m))} ${m<0?'katenge':'extra milenge'}</b></p>${list}`}
 
 const msgRef=key=>db.collection(key==='all'?'notices':`staff/${key}/msg`);
 const msgList=(key,del)=>Object.entries(msg[key]||{}).sort((a,b)=>(b[1].at||0)-(a[1].at||0)).map(([k,m])=>`<div class="box">${key==='all'?'<b>Sabke liye:</b> ':''}${esc(m.text||'')}${m.audio?`<audio controls src="${esc(m.audio)}"></audio>`:''}<br><small>${when(m.at)||k}</small> ${del?`<button class="del" onclick="delMsg('${key}','${k}')">Delete</button>`:''}</div>`).join('');
@@ -252,7 +264,7 @@ ${k>=today&&(!l||l.st==='req')?`<label><input type="checkbox" id="tick" style="w
 function askLeave(id,k){const m=$('#why').value.trim();if(!$('#tick').checked||!m)return alert('Tick karo aur wajah likho');
  db.doc(`staff/${id}/leave/${k}`).set({msg:m,st:'req',at:Date.now()}).catch(fail);dlg.close()}
 
-function itemList(){return Object.entries(items.all||{}).sort((a,b)=>b[1].at-a[1].at).map(([k,x])=>`<div class="box ${x.done?'LY':'W'}">${me?'':`<b>${esc(x.name)}</b><br>`}${esc(x.text)}<br><small>Bheja: ${when(x.at)}</small><br><b>${x.done?'✓ Aa gaya, '+when(x.doneAt):'⏳ Pending'}</b><br>${x.photo?`<button class="sec" aria-label="Photo dekho" data-src="${esc(x.photo)}" onclick="seePhoto(this)">📷</button>`:''}${me?'':`<button onclick="itemDone('${k}',${!x.done})">${x.done?'Pending karo':'Aa gaya'}</button><button class="del" onclick="itemDel('${k}')">Delete</button>`}</div>`).join('')||'<p>Abhi koi item request nahi.</p>'}
+function itemList(){return Object.entries(items.all||{}).sort((a,b)=>b[1].at-a[1].at).map(([k,x])=>`<div class="box ${x.done?'LY':'W'}"><b>${esc(x.name)}${x.sid===me?' (Aap)':''}</b> ne order dala hai<br>${esc(x.text)}<br><small>Bheja: ${when(x.at)}</small><br><b>${x.done?'✓ Aa gaya, '+when(x.doneAt):'⏳ Pending'}</b><br>${x.photo?`<button class="sec" aria-label="Photo dekho" data-src="${esc(x.photo)}" onclick="seePhoto(this)">📷</button>`:''}${me?'':`<button onclick="itemDone('${k}',${!x.done})">${x.done?'Pending karo':'Aa gaya'}</button><button class="del" onclick="itemDel('${k}')">Delete</button>`}</div>`).join('')||'<p>Abhi koi item request nahi.</p>'}
 function itemForm(){dlg.innerHTML=`<form onsubmit="sendItem(event)"><h3>Item mangwao</h3><label>Detail<textarea name="text" rows="3" maxlength="500" placeholder="Jaise: HP mouse khatam hai, model number"></textarea></label>${photoPick()}<button>Bhejo</button><button type="button" class="sec" onclick="dlg.close()">Cancel</button></form>`;dlg.showModal()}
 async function sendItem(e){e.preventDefault();const f=e.target,text=f.elements.text.value.trim(),file=f.cam.files[0]||f.pic.files[0],btn=f.querySelector('button');
  if(!text&&!file)return alert('Detail likho ya photo lagao');btn.disabled=true;
@@ -280,8 +292,9 @@ async function staffStart(uid){const key='sid_'+uid;let id=localStorage.getItem(
   id=link.data().staffId;localStorage.setItem(key,id)}
  else db.doc('users/'+uid).get({source:'server'}).then(d=>{if(!d.exists){localStorage.removeItem(key);location.reload()}}).catch(()=>{});
  me=id;att[id]={};track();
+ unsubs.sal=db.doc('salaries/'+id).onSnapshot(d=>{sal[id]=d.data()?.monthly;render()},()=>{sal[id]=null;render()});
  unsubs.s=db.doc('staff/'+id).onSnapshot(d=>{staff[id]=d.data();render()},fail);
- unsubs.w=watch(id);unsubs.i=load(items,'all',db.collection('items').where('sid','==',id));unsubs.n=load(msg,'all',db.collection('notices'))}
+ unsubs.w=watch(id);unsubs.i=load(items,'all',db.collection('items'));unsubs.n=load(msg,'all',db.collection('notices'))}
 // raat ki shift: kal ka khula check-in 20 ghante tak
 function activeDay(){const y=new Date();y.setDate(y.getDate()-1);const k=ymd(y),r=att[me][k];
  const t=r?.in2?(!r.out2&&r.in2At):(!r?.out&&r?.inAt);
